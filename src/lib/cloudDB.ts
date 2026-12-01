@@ -50,7 +50,11 @@ const supabaseAdapter: ICloudAdapter = {
   },
   
   getRecordsSince: async (table, updatedCol, lastSyncTime) => {
-    const { data, error } = await supabase.from(table).select('*').gt(updatedCol, lastSyncTime);
+    if (lastSyncTime === 0) {
+      const { data, error } = await supabase.from(table).select("*");
+      return { data, error };
+    }
+    const { data, error } = await supabase.from(table).select("*").gt(updatedCol, lastSyncTime);
     return { data, error };
   },
   

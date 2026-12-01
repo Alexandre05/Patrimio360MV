@@ -264,7 +264,7 @@ export function UsersView() {
                     onChange={e => setFormData({
                       ...formData,
                       locationId: e.target.value,
-                      role: e.target.value ? 'responsavel' : formData.role
+                      role: e.target.value && formData.role === 'responsavel' ? 'responsavel' : formData.role
                     })}
                     className="bg-slate-800 border-indigo-500/40 text-white rounded-2xl h-14 focus:border-indigo-400"
                     options={[
