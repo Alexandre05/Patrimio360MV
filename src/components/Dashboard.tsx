@@ -174,6 +174,7 @@ export function Dashboard() {
         setSyncing(true);
         try {
           await pushLocalChanges();
+          await setupSync();
         } catch (err: any) {
           if (err.message?.includes('LIMITE DE COTAS')) setQuotaExceeded(true);
         } finally {
@@ -222,6 +223,78 @@ export function Dashboard() {
       window.history.replaceState({}, '', '/');
     }} />;
   }
+
+  useEffect(() => {
+    if (activeTab === "inspections" && isOnline) {
+      (async () => {
+        try {
+          await pushLocalChanges();
+          const { data: cloudInsps, error } = await supabase.from("inspections").select("*");
+          if (!error && cloudInsps) {
+            for (const insp of cloudInsps) {
+              if (insp.deleted === true) {
+                await db.inspections.delete(insp.id);
+              } else {
+                await db.inspections.put({ ...insp, deleted: false, needsSync: 0 });
+              }
+            }
+          }
+          await setupSync();
+        } catch (e) {
+          console.error("Erro ao sincronizar dossies:", e);
+        }
+      })();
+    }
+  }, [activeTab, isOnline]);
+
+  
+  useEffect(() => {
+    if (!user) return;
+    const pullAllFromCloud = async () => {
+      try {
+        const [locsRes, inspsRes, assetsRes] = await Promise.all([
+          supabase.from("locations").select("*"),
+          supabase.from("inspections").select("*"),
+          supabase.from("assets").select("*")
+        ]);
+        if (locsRes.data && locsRes.data.length > 0) {
+          const validLocs = locsRes.data.filter((l: any) => l.deleted !== true).map((l: any) => ({ ...l, deleted: false, needsSync: 0 }));
+          await db.locations.bulkPut(validLocs);
+        }
+        if (inspsRes.data && inspsRes.data.length > 0) {
+          const validInsps = inspsRes.data.filter((i: any) => i.deleted !== true).map((i: any) => ({ ...i, deleted: false, needsSync: 0 }));
+          await db.inspections.bulkPut(validInsps);
+        }
+        if (assetsRes.data && assetsRes.data.length > 0) {
+          const validAssets = assetsRes.data.filter((a: any) => a.deleted !== true).map((a: any) => ({ ...a, deleted: false, needsSync: 0 }));
+          await db.assets.bulkPut(validAssets);
+        }
+      } catch (err) {
+        console.error("Erro no pull direto do Supabase:", err);
+      }
+    };
+    pullAllFromCloud();
+  }, [user?.userId, activeTab]);
+
+  
+  const handleHardCacheReset = async () => {
+    if (!window.confirm("Isso vai limpar o cache antigo deste aparelho e baixar todas as vistorias e itens atualizados da nuvem. Continuar?")) return;
+    try {
+      if ("serviceWorker" in navigator) {
+        const regs = await navigator.serviceWorker.getRegistrations();
+        for (const r of regs) await r.unregister();
+      }
+      if ("caches" in window) {
+        const keys = await caches.keys();
+        for (const k of keys) await caches.delete(k);
+      }
+      localStorage.clear();
+      await db.delete();
+      window.location.reload();
+    } catch (e) {
+      window.location.reload();
+    }
+  };
 
   const handleTabChange = (tab: typeof activeTab) => {
     setActiveTab(tab);
@@ -590,9 +663,7 @@ export function Dashboard() {
                   </Card>
                 ) : (
                   recentInspections?.map(insp => (
-                    <RecentInspectionRow 
-                      key={insp.id} 
-                      inspection={insp} 
+                    <RecentInspectionRow key={insp.id} inspection={insp} assetCount={(assets || []).filter(a => a.inspectionId === insp.id).reduce((acc, a) => acc + (a.quantity || 1), 0)} 
                       locationName={locations?.find(l => l.id === insp.locationId)?.name || '...'} 
                       onClick={() => setSelectedInspectionId(insp.id)}
                     />
@@ -621,14 +692,37 @@ export function Dashboard() {
         return (
           <div className="flex flex-col gap-6 animate-in fade-in duration-500">
              <div className="flex items-center justify-between">
-                <h2 className="text-2xl font-black text-slate-900 tracking-tight">Todas as Vistorias</h2>
-                <Button size="sm" icon={Plus} onClick={() => setActiveTab('locations')}>Nova</Button>
+                <div>
+                  <h2 className="text-2xl font-black text-slate-900 tracking-tight">Todas as Vistorias ({allInspectionsSorted.length})</h2>
+                  <p className="text-[11px] font-bold text-slate-400 uppercase tracking-wider">
+                    Perfil: {user?.role || "indefinido"} {user?.locationId ? "• Setor restrito" : "• Acesso Geral"}
+                  </p>
+                </div>
+                <div className="flex items-center gap-2">
+                  <Button size="sm" variant="outline" onClick={async () => {
+                    setSyncing(true);
+                    try {
+                      await pushLocalChanges();
+                      const [lR, iR, aR] = await Promise.all([
+                        supabase.from("locations").select("*"),
+                        supabase.from("inspections").select("*"),
+                        supabase.from("assets").select("*")
+                      ]);
+                      if (lR.data) await db.locations.bulkPut(lR.data.filter((x: any) => x.deleted !== true).map((x: any) => ({ ...x, deleted: false, needsSync: 0 })));
+                      if (iR.data) await db.inspections.bulkPut(iR.data.filter((x: any) => x.deleted !== true).map((x: any) => ({ ...x, deleted: false, needsSync: 0 })));
+                      if (aR.data) await db.assets.bulkPut(aR.data.filter((x: any) => x.deleted !== true).map((x: any) => ({ ...x, deleted: false, needsSync: 0 })));
+                      alert("Sincronizado! " + (iR.data?.length || 0) + " vistorias e " + (aR.data?.length || 0) + " bens carregados da nuvem.");
+                    } catch (e: any) {
+                      alert("Erro ao puxar da nuvem: " + e.message);
+                    }
+                    setSyncing(false);
+                  }}>{syncing ? "Sincronizando..." : "Atualizar Nuvem"}</Button>
+                  <Button size="sm" icon={Plus} onClick={() => setActiveTab('locations')}>Nova</Button>
+                </div>
              </div>
              <div className="grid grid-cols-1 gap-3">
                 {allInspectionsSorted?.map(insp => (
-                    <RecentInspectionRow 
-                      key={insp.id} 
-                      inspection={insp} 
+                    <RecentInspectionRow key={insp.id} inspection={insp} assetCount={(assets || []).filter(a => a.inspectionId === insp.id).reduce((acc, a) => acc + (a.quantity || 1), 0)} 
                       locationName={locations?.find(l => l.id === insp.locationId)?.name || '...'} 
                       onClick={() => setSelectedInspectionId(insp.id)}
                     />
@@ -1012,17 +1106,9 @@ function SummaryCard({ label, value, icon: Icon, onClick, variant = 'default' }:
   );
 }
 
-function RecentInspectionRow({ inspection, locationName, onClick }: { inspection: Inspection, locationName: string, onClick: () => void, key?: string | number }) {
+function RecentInspectionRow({ inspection, locationName, assetCount = 0, onClick }: { inspection: Inspection, locationName: string, assetCount?: number, onClick: () => void, key?: string | number }) {
   const isFinalized = inspection.status === 'finalizada';
   const isInProgress = inspection.status === 'em_andamento';
-  
-  const assetCount = useLiveQuery(
-    async () => {
-      const inspectionAssets = await db.assets.where('inspectionId').equals(inspection.id).toArray();
-      return inspectionAssets.reduce((total, asset) => total + (asset.quantity || 1), 0);
-    },
-    [inspection.id]
-  );
 
   return (
     <Card 
