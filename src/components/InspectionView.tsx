@@ -364,8 +364,8 @@ export function InspectionView({ id, onBack }: { id: string, onBack: () => void 
     if (!window.confirm("Deseja realmente excluir este item da vistoria?")) return;
     try {
       await db.assets.delete(assetId);
-      const { error: delErr } = await supabase.from("assets").delete().eq("id", assetId);
-      if (delErr) {
+      const { data: delRows, error: delErr } = await supabase.from("assets").delete().eq("id", assetId).select();
+      if (delErr || !delRows || delRows.length === 0) {
         await supabase.from("assets").update({ deleted: true, updatedAt: Date.now() }).eq("id", assetId);
       }
       setConfirmDeleteId(null);
