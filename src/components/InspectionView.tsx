@@ -26,25 +26,6 @@ export function InspectionView({ id, onBack }: { id: string, onBack: () => void 
   const isOnline = useOnlineStatus();
   
   const inspection = useLiveQuery(() => db.inspections.get(id), [id]);
-  // pullSingleInspLoaded
-
-  useEffect(() => {
-    if (!id) return;
-    (async () => {
-      try {
-        const { data: cInsp } = await supabase.from("inspections").select("*").eq("id", id).single();
-        if (cInsp && cInsp.deleted !== true) {
-          await db.inspections.put({ ...cInsp, deleted: false, needsSync: 0 });
-        }
-        const { data: cAssets } = await supabase.from("assets").select("*").eq("inspectionId", id);
-        if (cAssets && cAssets.length > 0) {
-          const valid = cAssets.filter((a: any) => a.deleted !== true).map((a: any) => ({ ...a, deleted: false, needsSync: 0 }));
-          await db.assets.bulkPut(valid);
-        }
-      } catch (e) {}
-    })();
-  }, [id]);
-
   const location = useLiveQuery(() => inspection ? db.locations.get(inspection.locationId) : undefined, [inspection]);
   const assets = useLiveQuery(() => db.assets.where('inspectionId').equals(id).filter(a => !a.deleted).toArray(), [id]);
 
@@ -389,9 +370,7 @@ export function InspectionView({ id, onBack }: { id: string, onBack: () => void 
       }
       setConfirmDeleteId(null);
       pushLocalChanges();
-    } catch (err: any) {
-      setError("Não foi possível excluir o item.");
-    }
+    } catch (err: any) { setError("Não foi possível excluir o item."); }
   };
 
   const handleEditAsset = (asset: Asset) => {
@@ -1396,7 +1375,7 @@ const generatePDF = async () => {
                           <>
                             <button onClick={() => handleCloneAsset(asset)} className="p-3 bg-white text-slate-400 hover:text-emerald-600 rounded-2xl border border-slate-100 hover:border-emerald-100 shadow-sm transition-all" title="Clonagem Rápida (Zero Digitação)"><Copy className="w-5 h-5" /></button>
                             <button onClick={() => handleEditAsset(asset)} className="p-3 bg-white text-slate-400 hover:text-blue-600 rounded-2xl border border-slate-100 hover:border-blue-100 shadow-sm transition-all"><Edit2 className="w-5 h-5" /></button>
-                            <button onClick={() => handleDeleteAsset(asset.id)} className="p-3 bg-white text-slate-400 hover:text-rose-600 rounded-2xl border border-slate-100 hover:border-rose-100 shadow-sm transition-all" title="Excluir Item"><Trash2 className="w-5 h-5" /></button>
+                            <button onClick={() => handleDeleteAsset(asset.id)} className="p-3 bg-white text-slate-400 hover:text-rose-600 rounded-2xl border border-slate-100 hover:border-rose-100 shadow-sm transition-all"><Trash2 className="w-5 h-5" /></button>
                             {isCommittee && (<button onClick={() => setTransferAssetId(asset.id)} className="p-3 bg-white text-slate-400 hover:text-amber-600 rounded-2xl border border-slate-100 hover:border-amber-100 shadow-sm transition-all" title="Transferir Item"><ArrowRightLeft className="w-5 h-5" /></button>)}
                           </>
                         )}
